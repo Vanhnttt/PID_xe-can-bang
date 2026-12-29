@@ -1,0 +1,22 @@
+=== XE TU CAN BANG ESP32 - BAN TRIET RUNG PIN 12V (2026-12-28) ===
+Thu muc: D:\Tailieuhoc\Doan2\XeCanBang_ESP32_C_12V_Em
+(Ban goc D:\Tailieuhoc\Doan2\XeCanBang_ESP32_C van duoc giu nguyen khong thay doi)
+
+1. THAY DOI TRIET RUNG SO VOI BAN CU
+- DEAD_ZONE: 0.005 -> 0.008 (chong dao chieu Short Brake / Drive lien tuc khi dung yen)
+- LEFT_FRICTION / RIGHT_FRICTION: 0.026 -> 0.016, doc tang 0.025 -> 0.045 (giam do nhay quanh 0 do tu 2.04x xuong 1.35x -> het rung re trong khe ro hop so)
+- Loc gyro Kd (src/control.c): 6 ms -> 14 ms (chan rung co khi 15-30 Hz phan hoi nguoc vao motor)
+- INITIAL_GAINS cho pin day 12.1V:
+  {0.035f, 0.0f, 0.0015f, 1.0f, 0.0090f, 0.0015f, 0.88f}
+  + Kp goc      = 0.035
+  + Ki goc      = 0.0
+  + Kd goc      = 0.0015
+  + Kp vi tri   = 1.0
+  + Kp toc do   = 0.0090
+  + Ki toc do   = 0.0015
+  + Goc bu trim = +0.88 do
+
+2. SU DUNG & NAP CODE
+- Wi-Fi AP: Robot-ESP32 | Mat khau: Robot8266 | Web: http://192.168.4.1
+- Ho tro doi PID song qua Wi-Fi ngay khi xe dang can bang (khong ngat motor).
+- Nap bang lenh: pio run -d "D:\Tailieuhoc\Doan2\XeCanBang_ESP32_C_12V_Em" -e esp32dev -t upload --upload-port COM8

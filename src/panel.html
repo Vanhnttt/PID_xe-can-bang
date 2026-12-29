@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xe tự cân bằng</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f2;color:#132e34;font:16px system-ui,sans-serif}
+main{max-width:500px;margin:auto;padding:16px}h1{font-size:1.55rem;margin:4px 0 12px}
+section,details{background:white;padding:14px;border-radius:12px;margin:12px 0}
+#state{font-size:1.15rem;font-weight:700}#stats{line-height:1.6;font-variant-numeric:tabular-nums;white-space:pre-line}
+button,input,select{font:inherit}button,select{border:1px solid #99aaa9;border-radius:8px;padding:10px;background:white;color:inherit}
+button:disabled,input:disabled,select:disabled{opacity:.45}.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.pad button{touch-action:none;user-select:none;-webkit-user-select:none;min-height:52px;background:#134f56;color:white;font-weight:600}
+.pad button.active{background:#087d70}#stop{background:#8c2835;color:white;width:100%;font-weight:bold}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}label{display:flex;align-items:center;justify-content:space-between;margin:8px 0}
+input{width:95px;padding:5px}#msg{color:#853100}summary{font-weight:600}p{margin:8px 0}
+</style></head><body><main>
+<h1>Xe tự cân bằng</h1>
+<section><div id="state" role="status">Đang kết nối…</div><div id="stats"></div><div id="msg" role="status"></div></section>
+<div class="row"><button id="cal" disabled>Hiệu chuẩn</button><button id="arm" disabled>Bật cân bằng</button></div>
+<label>Chế độ <select id="mode" disabled><option value="full">Giữ vị trí và lái</option><option value="angle">Chỉ cân bằng góc</option></select></label>
+<p>Giữ nút để lái. Thả tay để giữ vị trí.</p>
+<div class="pad"><span></span><button data-d="f" disabled>↑ Tiến</button><span></span>
+<button data-d="l" disabled>← Trái</button><button id="hold">Giữ vị trí</button><button data-d="r" disabled>Phải →</button>
+<span></span><button data-d="b" disabled>↓ Lùi</button></div>
+<button id="stop">Dừng motor</button>
+<details><summary>Chỉnh PID</summary><p>Đỡ xe, dừng motor và đợi trạng thái Sẵn sàng. Hệ số chỉnh ở đây có hiệu lực đến khi khởi động lại.</p>
+<div id="fields"></div><div class="row"><button id="apply" disabled>Áp dụng</button><button id="defaults" disabled>Hệ số ban đầu</button></div></details>
+</main><script>
+const el=id=>document.getElementById(id);
+const buttons=[...document.querySelectorAll('[data-d]')];
+const labels={WAIT_CAL:'Chờ hiệu chuẩn',CALIBRATING:'Đang hiệu chuẩn',READY:'Sẵn sàng',BALANCING:'Đang cân bằng',FAULT:'Đã ngắt motor'};
+const specs=[['kp','Kp góc',.001,.15],['ki','Ki góc',0,.15],['kd','Kd góc',0,.025],['pos','Kp vị trí',0,5],['sp','Kp tốc độ',0,.06],['si','Ki tốc độ',0,.05],['trim','Góc bù (°)',-2,2]];
+const fields=specs.map(([key,label,min,max])=>{
+  const row=document.createElement('label'), input=document.createElement('input');
+  input.type='number';input.step='any';input.min=min;input.max=max;input.disabled=true;
+  row.textContent=label;row.append(input);el('fields').append(row);return input;
+});
+let epoch=0, seq=0, ready=false, rev=-1, active=null, nextBeat=0, heldRequest=false;
+async function request(url,post=false){
+  const abort=new AbortController(), timer=setTimeout(()=>abort.abort(),post?270:650);
+  try{
+    const r=await fetch(url,{method:post?'POST':'GET',cache:'no-store',signal:abort.signal,headers:post?{'X-Robot-Control':'1'}:{}});
+    if(!r.ok)throw Error('Lệnh chưa được nhận. Kiểm tra trạng thái xe.');
+    return post?true:await r.json();
+  }finally{clearTimeout(timer)}
+}
+const command=(op,extra={})=>request('/cmd?'+new URLSearchParams({op,...extra}),true);
+function drive(d){return command('drive',{epoch,seq:++seq,d})}
+function release(force=false){
+  const had=active!==null;
+  if(had)active.button.classList.remove('active');
+  active=null;
+  if(epoch && (had||force))drive('h').catch(()=>{});
+}
+async function heartbeat(){
+  if(!ready||!active||heldRequest||Date.now()<nextBeat)return;
+  heldRequest=true;nextBeat=Date.now()+100;
+  const press=active;
+  try{await drive(press.button.dataset.d)}
+  catch{if(active===press)release()}
+  finally{heldRequest=false}
+}
+for(const b of buttons){
+  b.onpointerdown=e=>{
+    if(!ready||active||!e.isPrimary||e.button!==0)return;
+    e.preventDefault();b.setPointerCapture(e.pointerId);
+    active={button:b,id:e.pointerId};b.classList.add('active');nextBeat=0;heartbeat();
+  };
+  for(const event of ['pointerup','pointercancel','lostpointercapture'])
+    b.addEventListener(event,e=>{if(active?.id===e.pointerId)release()});
+  b.oncontextmenu=e=>e.preventDefault();
+}
+el('hold').onclick=()=>release(true);
+window.addEventListener('blur',()=>release());
+window.addEventListener('pagehide',()=>release());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)release()});
+setInterval(heartbeat,35);
+async function action(op,args){
+  el('msg').textContent='';
+  try{await command(op,args)}catch(e){el('msg').textContent=e.message}
+}
+el('stop').onclick=()=>{release();action('stop')};
+el('cal').onclick=()=>action('cal');
+el('arm').onclick=()=>action('arm');
+el('mode').onchange=e=>action(e.target.value);
+el('defaults').onclick=()=>action('default');
+el('apply').onclick=()=>{
+  if(fields.some(x=>x.value===''||!x.checkValidity())){el('msg').textContent='Kiểm tra phạm vi hệ số.';return}
+  action('gains',Object.fromEntries(specs.map(([key],i)=>[key,fields[i].value])));
+};
+function controls(state,full){
+  ready=state==='BALANCING'&&!!full;
+  buttons.forEach(b=>b.disabled=!ready);
+  if(!ready)release();
+  el('arm').disabled=el('apply').disabled=el('defaults').disabled=el('mode').disabled=state!=='READY';
+  fields.forEach(f=>f.disabled=state!=='READY');
+  el('cal').disabled=!['WAIT_CAL','FAULT','READY'].includes(state);
+}
+async function update(){
+  try{
+    const s=await request('/status');
+    if(epoch!==s.epoch){release();epoch=s.epoch;seq=s.seq}
+    seq=Math.max(seq,s.seq); controls(s.state,s.full);
+    el('mode').value=s.full?'full':'angle';
+    if(rev!==s.rev){s.g.forEach((v,i)=>fields[i].value=v);rev=s.rev}
+    el('state').textContent=labels[s.state]+(s.state==='CALIBRATING'?' '+Math.floor(s.progress/4)+'%':'')+(s.fault?' · '+s.fault:'');
+    el('stats').textContent=[
+      'Góc '+s.pitch+'° · Góc đặt '+s.ref+'° · Gyro '+s.rate+'°/s',
+      'Encoder trái '+s.l+' · phải '+s.r,
+      'Tốc độ '+s.speed+' / đặt '+s.speedRef+' xung/s',
+      'PWM trái '+(100*s.pwm[0]).toFixed(1)+'% · phải '+(100*s.pwm[1]).toFixed(1)+'%',
+      s.state==='BALANCING'?(s.full?s.motion:'Chỉ cân bằng góc'):''
+    ].join('\n');
+  }catch{controls('',false);el('state').textContent='Mất kết nối';el('stats').textContent=''}
+  finally{setTimeout(update,300)}
+}
+update();
+</script></body></html>
